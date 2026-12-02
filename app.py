@@ -674,11 +674,11 @@ def analise_visual_fallback(info: dict, motivo: str = ""):
         sintese = "Cena sem ameaca imediata identificada."
         relato = "Elementos visiveis sem indicio conclusivo de armamento ou hostilidade."
     else:
-        nivel = "OBSERVACAO"
+        nivel = "ATENCAO_ELEVADA"
         status = "VERIFICACAO_VISUAL_PENDENTE"
-        sintese = "Analise automatica inconclusiva; conferir cena e possiveis itens manualmente."
-        relato = "A deteccao automatica nao confirmou armamento de forma conclusiva; realizar inspeccao visual direta."
-        pontos.append("Conferir cena e objetos manualmente")
+        sintese = "Leitura visual pendente de confirmacao; avaliacao de risco em andamento."
+        relato = "Aguardando retorno conclusivo do sensor visual para confirmar presenca de pessoas ou objetos."
+        pontos.append("Priorizar conferencia visual imediata da cena")
 
     return {
         "modo_analise": "SENSOR_VISUAL",
