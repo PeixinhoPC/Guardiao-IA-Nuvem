@@ -1191,4 +1191,9 @@ checarEstadoBloqueio();
 setInterval(atualizar, 1000);
 </script>
 </body>
-</html>
+</html>"""
+
+if __name__ == "__main__":
+    import uvicorn
+    porta = int(os.environ.get("PORT", 8000))
+    uvicorn.run(app, host="0.0.0.0", port=porta, workers=1)
