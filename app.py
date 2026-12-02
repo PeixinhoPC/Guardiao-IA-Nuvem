@@ -526,18 +526,38 @@ def sanitizar_texto_operacional(txt: str) -> str:
     return re.sub(r"\s{2,}", " ", limpo).strip()
 
 
+def _preparar_b64_melhorado(caminho: Path) -> str:
+    from PIL import ImageEnhance
+    with Image.open(caminho) as im:
+        im_rgb = im.convert("RGB")
+        st = ImageStat.Stat(im_rgb)
+        brilho = sum(st.mean) / 3.0
+        contraste = sum(st.stddev) / 3.0
+        if brilho < 65:
+            im_rgb = ImageEnhance.Brightness(im_rgb).enhance(1.55)
+        if contraste < 32:
+            im_rgb = ImageEnhance.Contrast(im_rgb).enhance(1.35)
+        im_rgb.thumbnail((800, 800))
+        buf = BytesIO()
+        im_rgb.save(buf, format="JPEG", quality=82, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
 def _chamar_visao_sync(mime: str, img_b64: str):
     chave = obter_chave_api()
     if not chave:
+        print("[GUARDIAO] ERRO: Nenhuma chave encontrada em GUARDIAO_CHAVE_VISAO, GUARDIAO_API_KEY ou GEMINI_API_KEY.", flush=True)
         return None, "Chave de analise nao configurada"
     if not img_b64:
+        print("[GUARDIAO] ERRO: Imagem sem dados base64.", flush=True)
         return None, "Imagem sem dados visuais"
 
     prompt = (
         "Voce e o modulo de analise visual operacional do GUARDIAO DF-360 para apoio decisorio do comando (ALFA / SSPDF). "
-        "Descreva com precisao e fidelidade o que esta visivel na imagem (ignore o nome do arquivo).\n"
-        "Detalhe pessoas (quantidade, vestimenta/farda, postura, se ha ferimento ou imobilizacao), armas/objetos "
-        "(tipo exato, onde esta: coldre, mao, sobre o corpo/chao, direcao da mira) e 'caixa_arma' [ymin, xmin, ymax, xmax] de 0 a 1000 se houver arma.\n"
+        "Observe com atencao o que esta visivel na imagem (ignore o nome do arquivo). "
+        "Se houver pessoa visivel (mesmo em cena escura ou recorte), conte corretamente em 'pessoas_visiveis' e descreva postura, mao e arma. "
+        "Se houver arma de fogo (revolver, pistola, fuzil, espingarda) ou arma branca, marque arma_fogo/arma_branca como true, "
+        "coloque o item em 'objetos' e informe 'caixa_arma' [ymin, xmin, ymax, xmax] de 0 a 1000. "
         "Responda APENAS com JSON valido:\n"
         "{\n"
         '  "arma_fogo": bool,\n'
@@ -563,37 +583,55 @@ def _chamar_visao_sync(mime: str, img_b64: str):
     for modelo, ver in obter_modelos_disponiveis(chave):
         url = f"https://generativelanguage.googleapis.com/{ver}/models/{modelo}:generateContent?key={chave}"
         try:
-            resp = requests.post(url, json=payload, timeout=18)
+            resp = requests.post(url, json=payload, timeout=20)
             if resp.status_code == 404:
                 _remover_modelo_404(modelo, ver)
-                ultimo_erro = f"Modelo {modelo} inexistente (404)"
+                ultimo_erro = f"Modelo {modelo} 404"
+                print(f"[GUARDIAO] {ultimo_erro} ({ver})", flush=True)
                 continue
             if resp.status_code in (400, 401, 403):
-                return None, f"Falha de autorizacao/chave (HTTP {resp.status_code})"
+                msg = f"HTTP {resp.status_code} em {modelo}: {resp.text[:160]}"
+                print(f"[GUARDIAO] {msg}", flush=True)
+                return None, msg
             if resp.status_code in (429, 500, 502, 503, 504):
-                ultimo_erro = f"Instabilidade temporaria (HTTP {resp.status_code})"
+                ultimo_erro = f"HTTP {resp.status_code} em {modelo}"
+                print(f"[GUARDIAO] {ultimo_erro} ({ver})", flush=True)
                 time.sleep(0.5)
                 continue
             resp.raise_for_status()
             candidatos = (resp.json().get("candidates") or [])
             if not candidatos:
+                ultimo_erro = f"Sem candidatos em {modelo}"
                 continue
             partes = (candidatos[0].get("content") or {}).get("parts") or []
             texto_resp = "".join(str(p.get("text", "")) for p in partes if isinstance(p, dict)).strip()
             parsed = extrair_json_robusto(texto_resp)
             if parsed is not None:
+                print(f"[GUARDIAO] Analise OK via {modelo} ({ver})", flush=True)
                 return parsed, ""
         except Exception as exc:
-            ultimo_erro = f"Falha em {modelo}: {type(exc).__name__}"
+            ultimo_erro = f"{modelo}: {type(exc).__name__} - {exc}"
+            print(f"[GUARDIAO] Falha em {ultimo_erro}", flush=True)
             continue
+    print(f"[GUARDIAO] Fallback ativado: {ultimo_erro}", flush=True)
     return None, ultimo_erro
 
 
 async def analisar_imagem_ia(caminho: Path):
     info = await asyncio.to_thread(inspecionar_imagem, caminho)
-    parsed, motivo_erro = await asyncio.to_thread(_chamar_visao_sync, info["mime"], info["b64"])
+    b64_envio = info["b64"]
+    try:
+        b64_melhorado = await asyncio.to_thread(_preparar_b64_melhorado, caminho)
+        if b64_melhorado:
+            b64_envio = b64_melhorado
+    except Exception:
+        pass
+    parsed, motivo_erro = await asyncio.to_thread(_chamar_visao_sync, info["mime"], b64_envio)
     if not parsed:
-        return analise_visual_fallback(info, motivo_erro)
+        fb = analise_visual_fallback(info, motivo_erro)
+        if motivo_erro:
+            fb["pontos_atencao"] = list(fb.get("pontos_atencao") or []) + [f"Diagnostico: {motivo_erro[:90]}"]
+        return fb
 
     arma_fogo = bool(parsed.get("arma_fogo", False))
     arma_branca = bool(parsed.get("arma_branca", False))
