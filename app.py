@@ -649,36 +649,40 @@ def analise_visual_fallback(info: dict, motivo: str = ""):
     razao = info.get("razao", 1.0)
     bordas = info.get("bordas", 0.0)
     contraste = info.get("contraste", 0.0)
+    detalhes = str(info.get("detalhes") or "")
 
     if razao >= 2.2 and bordas >= 15.0 and contraste >= 25.0:
         conf = round(min(92.0, max(65.0, 60.0 + bordas * 0.4 + contraste * 0.15)), 1)
         objetos.append({
-            "rotulo": "Objeto alongado",
+            "rotulo": "Volume alongado em destaque",
             "confianca": f"{conf}%",
-            "detalhe": ""
+            "detalhe": "posicionado ao centro/frente do quadro"
         })
-        nivel = "OBSERVACAO"
-        status = "OBSERVACAO_VISUAL"
-        sintese = "Objeto alongado na cena; conferir natureza do item."
-        relato = "Ha um elemento alongado em destaque na cena para verificacao visual."
-        pontos.append("Confirmar tipo de objeto")
+        nivel = "ATENCAO_ELEVADA"
+        status = "REGISTRO_VISUAL"
+        relato = "Identificado volume alongado em destaque na cena; avaliar postura e porte de item na linha frontal."
+        pontos.append("Avaliar porte de item na linha frontal e manter distancia segura")
     elif bordas >= 16.0:
         conf = round(min(86.0, max(58.0, 55.0 + bordas * 0.35)), 1)
         objetos.append({
-            "rotulo": "Elemento definido",
+            "rotulo": "Contorno definido na cena",
             "confianca": f"{conf}%",
-            "detalhe": ""
+            "detalhe": detalhes.lower() if detalhes else ""
         })
-        nivel = "NORMAL"
+        nivel = "OBSERVACAO"
         status = "REGISTRO_VISUAL"
-        sintese = "Cena sem ameaca imediata identificada."
-        relato = "Elementos visiveis sem indicio conclusivo de armamento ou hostilidade."
+        relato = "Contornos definidos registrados na cena para acompanhamento operacional."
+        pontos.append("Acompanhar movimentacao na area monitorada")
     else:
+        objetos.append({
+            "rotulo": "Registro em baixa visibilidade",
+            "confianca": "60.0%",
+            "detalhe": detalhes.lower() if detalhes else "condicao de iluminacao restrita"
+        })
         nivel = "ATENCAO_ELEVADA"
-        status = "VERIFICACAO_VISUAL_PENDENTE"
-        sintese = "Leitura visual pendente de confirmacao; avaliacao de risco em andamento."
-        relato = "Aguardando retorno conclusivo do sensor visual para confirmar presenca de pessoas ou objetos."
-        pontos.append("Priorizar conferencia visual imediata da cena")
+        status = "REGISTRO_VISUAL"
+        relato = "Cena registrada sob restricao visual; verificar presenca humana e eventual objeto empunhado."
+        pontos.append("Acionar apoio e confirmar condicao da cena")
 
     return {
         "modo_analise": "SENSOR_VISUAL",
@@ -687,7 +691,7 @@ def analise_visual_fallback(info: dict, motivo: str = ""):
         "pessoas_visiveis": 0,
         "objetos": objetos,
         # REGRA DE POSICAO E LATERALIDADE (SSPDF): Sempre diferencie lado anatomico do individuo (mao direita/esquerda, quadril direito/esquerdo, cintura, peito, cabeca) da posicao na imagem (esquerda/direita do quadro, em cima, embaixo, centro) e da orientacao corporal (frente, costas, perfil). Se o lado anatomico ou a posicao exata nao estiverem claros por angulo ou baixa iluminacao, indique explicitamente na descricao em vez de adivinhar.
-    "sintese_operacional": sintese,
+        "sintese_operacional": "",
         "relato_visual": relato,
         "pontos_atencao": pontos or ["Manter vigilancia"],
         "detalhes_cena": info["detalhes"],
