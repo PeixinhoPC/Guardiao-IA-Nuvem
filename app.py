@@ -26,7 +26,7 @@ DB_PATH = BASE_DIR / "guardiao_sspdf.db"
 INTERVALO_SEG = 120
 MODO_DEMO_RETORNO_BRAVO = True
 
-app = FastAPI(title="GUARDIAO DF-360 — SSPDF")
+app = FastAPI(title="GUARDIAO DF-360")
 
 _MODELOS_CACHE = {"lista": [], "expira": 0.0, "chave": ""}
 _MODELOS_INEXISTENTES_404 = set()
@@ -543,77 +543,162 @@ def _preparar_b64_melhorado(caminho: Path) -> str:
         return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 
+def _preparar_b64_melhorado(caminho: Path) -> str:
+    with Image.open(caminho) as im:
+        im_rgb = im.convert("RGB")
+        st = ImageStat.Stat(im_rgb)
+        brilho = sum(st.mean) / 3.0
+        contraste = sum(st.stddev) / 3.0
+        if brilho < 65:
+            im_rgb = ImageEnhance.Brightness(im_rgb).enhance(1.55)
+        if contraste < 32:
+            im_rgb = ImageEnhance.Contrast(im_rgb).enhance(1.35)
+        im_rgb.thumbnail((800, 800))
+        buf = BytesIO()
+        im_rgb.save(buf, format="JPEG", quality=82, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def sanitizar_texto_operacional(txt: str) -> str:
+    if not txt:
+        return ""
+    limpo = re.sub(
+        r"(?i)\b(gemini|google\s*ai\s*studio|generativelanguage|render|gemini_api_key|guardiao_chave_visao|sem_chave_ia_configurada|inteligencia\s*artificial|\bia\b|modelo\s+de\s+visao|llm)\b",
+        "modulo visual",
+        txt
+    )
+    limpo = re.sub(r"em\s+gemini-[a-z0-9._-]+", "", limpo, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", limpo).strip(" -|;")
+
+
 def _chamar_visao_sync(mime: str, img_b64: str):
     chave = obter_chave_api()
     if not chave:
-        print("[GUARDIAO] ERRO: Nenhuma chave encontrada em GUARDIAO_CHAVE_VISAO, GUARDIAO_API_KEY ou GEMINI_API_KEY.", flush=True)
-        return None, "Chave de analise nao configurada"
+        return None, "Credencial visual nao configurada"
     if not img_b64:
-        print("[GUARDIAO] ERRO: Imagem sem dados base64.", flush=True)
         return None, "Imagem sem dados visuais"
 
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "resumo_tecnico": {"type": "STRING"},
+            "nivel_risco": {
+                "type": "STRING",
+                "enum": ["NORMAL", "OBSERVACAO", "ATENCAO_ELEVADA", "ALTO_RISCO"]
+            },
+            "arma_fogo": {"type": "BOOLEAN"},
+            "arma_branca": {"type": "BOOLEAN"},
+            "atitude_ameaca": {"type": "BOOLEAN"},
+            "pessoas": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "identificador": {"type": "STRING"},
+                        "sexo_aparente": {"type": "STRING"},
+                        "faixa_etaria_aparente": {"type": "STRING"},
+                        "vestimenta": {"type": "STRING"},
+                        "postura_e_acao": {"type": "STRING"},
+                        "atitudes_suspeitas": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "proximidade_e_relacao": {"type": "STRING"},
+                        "itens_portados": {"type": "ARRAY", "items": {"type": "STRING"}}
+                    },
+                    "required": [
+                        "identificador", "sexo_aparente", "vestimenta",
+                        "postura_e_acao", "atitudes_suspeitas",
+                        "proximidade_e_relacao", "itens_portados"
+                    ]
+                }
+            },
+            "armas_identificadas": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "categoria": {"type": "STRING"},
+                        "tipo_especifico": {"type": "STRING"},
+                        "posicao_ou_empunhadura": {"type": "STRING"},
+                        "direcao_mira": {"type": "STRING"},
+                        "caixa_normalizada_1000": {"type": "ARRAY", "items": {"type": "INTEGER"}},
+                        "confianca_0_100": {"type": "NUMBER"}
+                    },
+                    "required": [
+                        "categoria", "tipo_especifico", "posicao_ou_empunhadura",
+                        "direcao_mira", "caixa_normalizada_1000", "confianca_0_100"
+                    ]
+                }
+            },
+            "objetos_e_elementos": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "nome": {"type": "STRING"},
+                        "localizacao_na_cena": {"type": "STRING"},
+                        "caracteristicas": {"type": "STRING"}
+                    },
+                    "required": ["nome", "localizacao_na_cena", "caracteristicas"]
+                }
+            },
+            "pessoas_adjacentes_e_entorno": {"type": "STRING"},
+            "pontos_atencao": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "relato_detalhado": {"type": "STRING"}
+        },
+        "required": [
+            "resumo_tecnico", "nivel_risco", "pessoas", "armas_identificadas",
+            "objetos_e_elementos", "pessoas_adjacentes_e_entorno", "relato_detalhado"
+        ]
+    }
+
     prompt = (
-        "Voce e o modulo de analise visual operacional do GUARDIAO DF-360 para apoio decisorio do comando (ALFA / SSPDF). "
-        "Observe com atencao o que esta visivel na imagem (ignore o nome do arquivo). "
-        "Se houver pessoa visivel (mesmo em cena escura ou recorte), conte corretamente em 'pessoas_visiveis' e descreva postura, mao e arma. "
-        "Se houver arma de fogo (revolver, pistola, fuzil, espingarda) ou arma branca, marque arma_fogo/arma_branca como true, "
-        "coloque o item em 'objetos' e informe 'caixa_arma' [ymin, xmin, ymax, xmax] de 0 a 1000. "
-        "Responda APENAS com JSON valido:\n"
-        "{\n"
-        '  "arma_fogo": bool,\n'
-        '  "arma_branca": bool,\n'
-        '  "atitude_ameaca": bool,\n'
-        '  "objeto_na_mao": "string ou vazio",\n'
-        '  "pessoas_visiveis": int,\n'
-        '  "nivel_sugerido": "NORMAL" | "OBSERVACAO" | "ATENCAO_ELEVADA" | "ALTO_RISCO",\n'
-        '  "objetos": [{"rotulo": "string", "confianca": 0-100, "detalhe": "string"}],\n'
-        '  "sintese_operacional": "string curta",\n'
-        '  "relato_detalhado": "string objetiva",\n'
-        '  "pontos_atencao": ["string"],\n'
-        '  "caixa_arma": [ymin, xmin, ymax, xmax] ou null\n'
-        "}"
+        "Voce e o modulo de analise visual tecnica do GUARDIAO DF-360 para apoio decisorio do comando (ALFA / SSPDF). "
+        "Descreva com precisao tecnica o que esta visivel na imagem (ignore o nome do arquivo).\n"
+        "1) Liste cada pessoa visivel: sexo aparente (homem, mulher ou nao determinavel), faixa etaria aparente, "
+        "vestimenta, postura/acao, atitudes suspeitas (apontar arma, mao na cintura/coldre, ocultacao, abordagem agressiva, "
+        "imobilizacao, ferimento, etc.), proximidade/relacao com outras pessoas e itens portados.\n"
+        "2) Identifique especificamente qualquer arma (revolver, pistola, fuzil, carabina, espingarda calibre 12, "
+        "metralhadora/submetralhadora, faca, canivete, lamina, etc.), posicao/empunhadura, direcao da mira e "
+        "caixa_normalizada_1000 [ymin, xmin, ymax, xmax] de 0 a 1000.\n"
+        "3) Liste todos os demais objetos e elementos visiveis na cena com nome, localizacao e caracteristicas.\n"
+        "4) Descreva pessoas adjacentes, transeuntes ou figuras ao redor e o entorno."
     )
 
     payload = {
         "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": img_b64}}]}],
-        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "responseSchema": schema
+        }
     }
 
-    ultimo_erro = "Sem resposta da visao externa"
+    ultimo_erro = "Sem resposta do modulo visual"
     for modelo, ver in obter_modelos_disponiveis(chave):
         url = f"https://generativelanguage.googleapis.com/{ver}/models/{modelo}:generateContent?key={chave}"
         try:
-            resp = requests.post(url, json=payload, timeout=20)
+            resp = requests.post(url, json=payload, timeout=22)
             if resp.status_code == 404:
                 _remover_modelo_404(modelo, ver)
-                ultimo_erro = f"Modelo {modelo} 404"
-                print(f"[GUARDIAO] {ultimo_erro} ({ver})", flush=True)
+                ultimo_erro = f"Falha de endpoint ({resp.status_code})"
                 continue
             if resp.status_code in (400, 401, 403):
-                msg = f"HTTP {resp.status_code} em {modelo}: {resp.text[:160]}"
-                print(f"[GUARDIAO] {msg}", flush=True)
-                return None, msg
+                return None, f"Falha de credencial (HTTP {resp.status_code})"
             if resp.status_code in (429, 500, 502, 503, 504):
-                ultimo_erro = f"HTTP {resp.status_code} em {modelo}"
-                print(f"[GUARDIAO] {ultimo_erro} ({ver})", flush=True)
+                ultimo_erro = f"Instabilidade temporaria (HTTP {resp.status_code})"
                 time.sleep(0.5)
                 continue
             resp.raise_for_status()
             candidatos = (resp.json().get("candidates") or [])
             if not candidatos:
-                ultimo_erro = f"Sem candidatos em {modelo}"
                 continue
-            partes = (candidatos[0].get("content") or {}).get("parts") or []
+            partes = ((candidatos[0].get("content") or {}).get("parts")) or []
             texto_resp = "".join(str(p.get("text", "")) for p in partes if isinstance(p, dict)).strip()
             parsed = extrair_json_robusto(texto_resp)
-            if parsed is not None:
-                print(f"[GUARDIAO] Analise OK via {modelo} ({ver})", flush=True)
+            if isinstance(parsed, dict):
                 return parsed, ""
         except Exception as exc:
-            ultimo_erro = f"{modelo}: {type(exc).__name__} - {exc}"
-            print(f"[GUARDIAO] Falha em {ultimo_erro}", flush=True)
+            ultimo_erro = f"Falha de comunicacao ({type(exc).__name__})"
             continue
-    print(f"[GUARDIAO] Fallback ativado: {ultimo_erro}", flush=True)
     return None, ultimo_erro
 
 
@@ -621,66 +706,133 @@ async def analisar_imagem_ia(caminho: Path):
     info = await asyncio.to_thread(inspecionar_imagem, caminho)
     b64_envio = info["b64"]
     try:
-        b64_melhorado = await asyncio.to_thread(_preparar_b64_melhorado, caminho)
-        if b64_melhorado:
-            b64_envio = b64_melhorado
+        melhor = await asyncio.to_thread(_preparar_b64_melhorado, caminho)
+        if melhor:
+            b64_envio = melhor
     except Exception:
         pass
+
     parsed, motivo_erro = await asyncio.to_thread(_chamar_visao_sync, info["mime"], b64_envio)
     if not parsed:
-        fb = analise_visual_fallback(info, motivo_erro)
+        fb = analise_visual_fallback(info, "")
         if motivo_erro:
-            fb["pontos_atencao"] = list(fb.get("pontos_atencao") or []) + [f"Diagnostico: {motivo_erro[:90]}"]
+            fb["pontos_atencao"] = list(fb.get("pontos_atencao") or []) + [sanitizar_texto_operacional(motivo_erro)]
         return fb
 
+    pessoas_lista = parsed.get("pessoas") if isinstance(parsed.get("pessoas"), list) else []
+    armas_lista = parsed.get("armas_identificadas") if isinstance(parsed.get("armas_identificadas"), list) else []
+    elems_lista = parsed.get("objetos_e_elementos") if isinstance(parsed.get("objetos_e_elementos"), list) else []
+
+    pessoas_qtd = len(pessoas_lista)
+    objetos = []
+    caixa_arma = None
+    rotulo_arma = ""
     arma_fogo = bool(parsed.get("arma_fogo", False))
     arma_branca = bool(parsed.get("arma_branca", False))
     atitude_ameaca = bool(parsed.get("atitude_ameaca", False))
-    objeto_mao = sanitizar_texto_operacional(str(parsed.get("objeto_na_mao") or "").strip())
-    try:
-        pessoas = max(0, int(parsed.get("pessoas_visiveis", 0) or 0))
-    except Exception:
-        pessoas = 0
 
-    objetos = []
-    if objeto_mao:
-        objetos.append({"rotulo": objeto_mao, "confianca": "", "detalhe": "Objeto na cena"})
-    if isinstance(parsed.get("objetos"), list):
-        for item in parsed.get("objetos"):
-            if isinstance(item, dict):
-                rotulo = sanitizar_texto_operacional(str(item.get("rotulo") or item.get("classe") or "Elemento"))
-                det = sanitizar_texto_operacional(str(item.get("detalhe") or ""))
-                if rotulo and not any(o["rotulo"].lower() == rotulo.lower() for o in objetos):
-                    objetos.append({"rotulo": rotulo, "confianca": "", "detalhe": det})
+    for arm in armas_lista:
+        if not isinstance(arm, dict):
+            continue
+        cat = sanitizar_texto_operacional(str(arm.get("categoria") or "Arma")).upper()
+        tipo = sanitizar_texto_operacional(str(arm.get("tipo_especifico") or cat))
+        pos = sanitizar_texto_operacional(str(arm.get("posicao_ou_empunhadura") or ""))
+        mira = sanitizar_texto_operacional(str(arm.get("direcao_mira") or ""))
+        det_partes = [x for x in (pos, f"mira: {mira}" if mira else "") if x]
+        objetos.append({
+            "rotulo": tipo or cat,
+            "confianca": "",
+            "detalhe": " | ".join(det_partes)
+        })
+        if "FOGO" in cat or any(k in tipo.lower() for k in ("revolver", "pistola", "fuzil", "carabina", "espingarda", "12", "metralhadora")):
+            arma_fogo = True
+        if "BRANCA" in cat or any(k in tipo.lower() for k in ("faca", "canivete", "lamina", "punhal")):
+            arma_branca = True
+        cx = arm.get("caixa_normalizada_1000")
+        if not caixa_arma and isinstance(cx, list) and len(cx) == 4:
+            caixa_arma = cx
+            rotulo_arma = tipo or cat
 
-    relato = sanitizar_texto_operacional(str(parsed.get("relato_detalhado") or parsed.get("relato") or "Analise visual concluida."))
-    sintese = sanitizar_texto_operacional(str(parsed.get("sintese_operacional") or "")) or relato[:220]
-    pontos = [sanitizar_texto_operacional(str(p)) for p in (parsed.get("pontos_atencao") or []) if str(p).strip()]
+    for el in elems_lista:
+        if not isinstance(el, dict):
+            continue
+        nome = sanitizar_texto_operacional(str(el.get("nome") or "Elemento"))
+        loc = sanitizar_texto_operacional(str(el.get("localizacao_na_cena") or ""))
+        car = sanitizar_texto_operacional(str(el.get("caracteristicas") or ""))
+        det = " | ".join(x for x in (loc, car) if x)
+        if nome and not any(o["rotulo"].lower() == nome.lower() for o in objetos):
+            objetos.append({"rotulo": nome, "confianca": "", "detalhe": det})
+
+    desc_pessoas = []
+    atitudes_coletadas = []
+    for i, pes in enumerate(pessoas_lista, 1):
+        if not isinstance(pes, dict):
+            continue
+        ident = sanitizar_texto_operacional(str(pes.get("identificador") or f"Pessoa {i}"))
+        sexo = sanitizar_texto_operacional(str(pes.get("sexo_aparente") or "sexo nao determinavel"))
+        faixa = sanitizar_texto_operacional(str(pes.get("faixa_etaria_aparente") or ""))
+        vest = sanitizar_texto_operacional(str(pes.get("vestimenta") or ""))
+        post = sanitizar_texto_operacional(str(pes.get("postura_e_acao") or ""))
+        prox = sanitizar_texto_operacional(str(pes.get("proximidade_e_relacao") or ""))
+        itens_p = [sanitizar_texto_operacional(str(x)) for x in (pes.get("itens_portados") or []) if str(x).strip()]
+        suspeitas = [sanitizar_texto_operacional(str(x)) for x in (pes.get("atitudes_suspeitas") or []) if str(x).strip()]
+        for s in suspeitas:
+            if s not in atitudes_coletadas:
+                atitudes_coletadas.append(s)
+                atitude_ameaca = True
+
+        partes_p = [f"{ident} ({sexo}" + (f", {faixa}" if faixa else "") + ")"]
+        if vest:
+            partes_p.append(f"veste {vest}")
+        if post:
+            partes_p.append(f"postura/acao: {post}")
+        if itens_p:
+            partes_p.append(f"itens: {', '.join(itens_p)}")
+        if suspeitas:
+            partes_p.append(f"atitudes suspeitas: {', '.join(suspeitas)}")
+        if prox:
+            partes_p.append(f"entorno/proximidade: {prox}")
+        desc_pessoas.append("; ".join(partes_p))
+
+    entorno_txt = sanitizar_texto_operacional(str(parsed.get("pessoas_adjacentes_e_entorno") or ""))
+    relato_base = sanitizar_texto_operacional(str(parsed.get("relato_detalhado") or ""))
+    blocos_relato = []
+    if desc_pessoas:
+        blocos_relato.append("Pessoas: " + " || ".join(desc_pessoas))
+    if entorno_txt:
+        blocos_relato.append("Adjacencias e entorno: " + entorno_txt)
+    if relato_base:
+        blocos_relato.append(relato_base)
+    relato = " | ".join(blocos_relato) or "Cena analisada."
+
+    sintese = sanitizar_texto_operacional(str(parsed.get("resumo_tecnico") or "")) or relato[:220]
+
+    pontos = []
+    for a_sus in atitudes_coletadas:
+        pontos.append(f"Atitude suspeita: {a_sus}")
+    for p in (parsed.get("pontos_atencao") or []):
+        sp = sanitizar_texto_operacional(str(p))
+        if sp and sp not in pontos:
+            pontos.append(sp)
     if not pontos:
-        pontos = list(info.get("obs") or ["Monitorar cena"])
+        pontos = [sanitizar_texto_operacional(x) for x in (info.get("obs") or ["Monitoramento em curso"])]
 
-    nivel_ia = str(parsed.get("nivel_sugerido") or "").strip().upper()
-    if arma_fogo or (atitude_ameaca and (arma_branca or bool(objeto_mao))):
-        status = "ARMA_DE_FOGO_IDENTIFICADA" if arma_fogo else "AMEACA_COM_OBJETO_IDENTIFICADA"
-        nivel = "ALTO_RISCO" if nivel_ia not in ("ATENCAO_ELEVADA", "ALTO_RISCO") else nivel_ia
-    elif arma_branca:
-        status = "ARMA_BRANCA_IDENTIFICADA"
-        nivel = "ATENCAO_ELEVADA"
-    elif atitude_ameaca:
-        status = "ATITUDE_DE_AMEACA_IDENTIFICADA"
-        nivel = "ATENCAO_ELEVADA"
+    nivel_sug = str(parsed.get("nivel_risco") or "").strip().upper()
+    if arma_fogo:
+        status = "ARMA_DE_FOGO_IDENTIFICADA"
+        nivel = "ALTO_RISCO"
+    elif arma_branca or atitude_ameaca:
+        status = "ARMA_BRANCA_IDENTIFICADA" if arma_branca else "ATITUDE_SUSPEITA_IDENTIFICADA"
+        nivel = "ATENCAO_ELEVADA" if nivel_sug not in ("ALTO_RISCO", "ATENCAO_ELEVADA") else nivel_sug
     else:
         status = "ANALISE_VISUAL_CONCLUIDA"
-        nivel = nivel_ia if nivel_ia in ("NORMAL", "OBSERVACAO", "ATENCAO_ELEVADA", "ALTO_RISCO") else "NORMAL"
-
-    caixa_arma = parsed.get("caixa_arma")
-    rotulo_arma = objeto_mao or (objetos[0]["rotulo"] if objetos else "ARMA") if (arma_fogo or arma_branca or caixa_arma) else ""
+        nivel = nivel_sug if nivel_sug in ("NORMAL", "OBSERVACAO", "ATENCAO_ELEVADA", "ALTO_RISCO") else "NORMAL"
 
     return {
         "modo_analise": "SENSOR_VISUAL",
         "status": status,
         "nivel": nivel,
-        "pessoas_visiveis": pessoas,
+        "pessoas_visiveis": pessoas_qtd,
         "objetos": objetos,
         "sintese_operacional": sintese,
         "relato_visual": relato,
@@ -722,12 +874,68 @@ def _registrar_ocorrencia(arq: Path, indice_zero: int, total: int, analise: dict
     return oc
 
 
+class SeletorAleatorioSemRepeticao:
+    def __init__(self, itens, semente=None):
+        self._rng = random.Random(semente)
+        self._itens = []
+        self._fila = []
+        self._ultimo = None
+        self.atualizar_itens(itens)
+
+    def _chave(self, caminho: Path) -> str:
+        return str(caminho.resolve()).lower()
+
+    def atualizar_itens(self, itens):
+        unicos = []
+        vistos = set()
+        for item in (itens or []):
+            arq = Path(item)
+            if arq.is_file():
+                chave = self._chave(arq)
+                if chave not in vistos:
+                    vistos.add(chave)
+                    unicos.append(arq)
+        self._itens = unicos
+        validas = {self._chave(x) for x in self._itens}
+        self._fila = [x for x in self._fila if self._chave(x) in validas]
+        if self._ultimo and self._chave(self._ultimo) not in validas:
+            self._ultimo = None
+
+    def _reembaralhar(self):
+        if not self._itens:
+            self._fila = []
+            return
+        pool = list(self._itens)
+        self._rng.shuffle(pool)
+        if len(pool) > 1 and self._ultimo is not None and self._chave(pool[0]) == self._chave(self._ultimo):
+            pool[0], pool[1] = pool[1], pool[0]
+        self._fila = pool
+
+    def proxima(self, itens_atuais=None):
+        if itens_atuais is not None:
+            self.atualizar_itens(itens_atuais)
+        if not self._itens:
+            return None
+        if not self._fila:
+            self._reembaralhar()
+        if len(self._fila) > 1 and self._ultimo is not None and self._chave(self._fila[0]) == self._chave(self._ultimo):
+            self._fila[0], self._fila[1] = self._fila[1], self._fila[0]
+        escolhida = self._fila.pop(0)
+        self._ultimo = escolhida
+        return escolhida
+
+
+_SELETOR_ALEATORIO = SeletorAleatorioSemRepeticao([])
+
+
 async def avancar_ciclo():
     imagens = listar_imagens()
     if not imagens:
         return
-    STATE["indice"] = (STATE["indice"] + 1) % len(imagens)
-    arq = imagens[STATE["indice"]]
+    arq = _SELETOR_ALEATORIO.proxima(imagens)
+    if arq is None:
+        return
+    STATE["indice"] = imagens.index(arq)
     try:
         analise = await analisar_imagem_ia(arq)
     except Exception as exc:
@@ -992,7 +1200,7 @@ async def home():
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GUARDIAO DF-360 — SSPDF</title>
+<title>GUARDIAO DF-360</title>
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;padding:0;background:#090d16;color:#e6eef8;font-family:Segoe UI,sans-serif}
@@ -1023,7 +1231,7 @@ select,input{background:#0b101b;color:#fff;border:1px solid #334155;border-radiu
 </head>
 <body>
 <header>
-  <div><b>GUARDIAO DF-360 — SSPDF</b> | Ciclo: <span id="ciclo">02:00</span> | Banco: <span id="dbCount">0</span></div>
+  <div><b>GUARDIAO DF-360</b> | Ciclo: <span id="ciclo">02:00</span> | Banco: <span id="dbCount">0</span></div>
   <div class="relogio" id="relogio">--/--/---- --:--:--</div>
 </header>
 <div class="wrap">
@@ -1071,7 +1279,7 @@ select,input{background:#0b101b;color:#fff;border:1px solid #334155;border-radiu
 </div>
 <div id="telaLoginOverlay" class="tela-login-overlay">
   <div class="caixa-login">
-    <div style="font-weight:700;font-size:15px;margin-bottom:6px">GUARDIAO SSPDF — ACESSO RESTRITO</div>
+    <div style="font-weight:700;font-size:15px;margin-bottom:6px">ACESSO RESTRITO</div>
     <div style="color:#94a3b8;font-size:12px;margin-bottom:10px">Selecione o perfil e digite a senha para acessar o painel.</div>
     <label for="perfilAcesso">Perfil</label>
     <select id="perfilAcesso">
