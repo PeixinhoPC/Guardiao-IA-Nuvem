@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import base64
 import json
 import os
@@ -674,10 +674,11 @@ def analise_visual_fallback(info: dict, motivo: str = ""):
         sintese = "Cena sem ameaca imediata identificada."
         relato = "Elementos visiveis sem indicio conclusivo de armamento ou hostilidade."
     else:
-        nivel = "NORMAL"
-        status = "SEM_ANOMALIA_APARENTE"
-        sintese = "Sem anomalias evidentes na cena."
-        relato = "Sem indicios visuais de armamento ou risco imediato."
+        nivel = "OBSERVACAO"
+        status = "VERIFICACAO_VISUAL_PENDENTE"
+        sintese = "Analise automatica inconclusiva; conferir cena e possiveis itens manualmente."
+        relato = "A deteccao automatica nao confirmou armamento de forma conclusiva; realizar inspeccao visual direta."
+        pontos.append("Conferir cena e objetos manualmente")
 
     return {
         "modo_analise": "SENSOR_VISUAL",
@@ -951,7 +952,10 @@ async def analisar_imagem_ia(caminho: Path):
     for o in objetos:
         r_low = (o.get("rotulo") or "").lower()
         try:
-            conf_val = float(o.get("confianca")) if str(o.get("confianca", "")).strip() != "" else None
+            raw_c = str(o.get("confianca", "")).replace("%", "").strip()
+            conf_val = float(raw_c) if raw_c else None
+            if conf_val is not None and conf_val > 1.0:
+                conf_val = conf_val / 100.0 if str(o.get("confianca", "")).strip() != "" else None
         except Exception:
             conf_val = None
         if conf_val is not None:
@@ -1746,8 +1750,8 @@ setInterval(atualizar, 1000);
     <input id="senhaAcesso" type="password" placeholder="Digite sua senha" autocomplete="off" />
     <div class="barra-acoes">
       <button class="btn-mini" type="button" onclick="entrarNoPainel()">Entrar</button>
-      <button class="btn-mini" type="button" onclick="alternarBloqueioMaster(true)">Bloquear Sistema (Coord. Geral)</button>
-      <button class="btn-mini" type="button" onclick="alternarBloqueioMaster(false)">Liberar Sistema (Coord. Geral)</button>
+      <button class="btn-mini" type="button" onclick="alternarBloqueioMaster(true)">Bloquear</button>
+      <button class="btn-mini" type="button" onclick="alternarBloqueioMaster(false)">Liberar</button>
     </div>
     <div id="msgLoginPainel" style="margin-top:8px;color:#fbbf24;font-size:12px"></div>
   </div>
