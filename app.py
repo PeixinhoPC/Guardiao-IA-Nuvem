@@ -1445,9 +1445,10 @@ if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=porta, workers=1)
 import threading, time, urllib.request
 def _keepalive():
-    url = os.environ.get("KEEPALIVE_URL", "").strip()
+    url = os.environ.get("KEEPALIVE_URL", "https://guardiao-sspdf-nuvem.onrender.com/api/estado").strip()
     while url:
         time.sleep(240)
         try: urllib.request.urlopen(url, timeout=10).read()
         except Exception: pass
 threading.Thread(target=_keepalive, daemon=True).start()
+
