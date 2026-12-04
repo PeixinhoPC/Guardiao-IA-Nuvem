@@ -1443,3 +1443,11 @@ if __name__ == "__main__":
     import uvicorn
     porta = int(os.environ.get("PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=porta, workers=1)
+import threading, time, urllib.request
+def _keepalive():
+    url = os.environ.get("KEEPALIVE_URL", "").strip()
+    while url:
+        time.sleep(240)
+        try: urllib.request.urlopen(url, timeout=10).read()
+        except Exception: pass
+threading.Thread(target=_keepalive, daemon=True).start()
