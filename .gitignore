@@ -1,0 +1,12 @@
+﻿__pycache__/
+*.pyc
+*.bak*
+ajustar_*.py
+aplicar_*.py
+corrigir_*.py
+fix_*.py
+inspecionar_*.py
+inspect_*.py
+integrar_*.py
+patch*.py
+compare_guardiao.py
