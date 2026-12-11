@@ -1280,8 +1280,12 @@ async def avancar_ciclo():
     try:
         analise = await analisar_imagem_ia(arq)
     except Exception as exc:
-        info = await asyncio.to_thread(inspecionar_imagem, arq)
-        analise = analise_visual_fallback(info, str(exc))
+        erro_ciclo = str(exc)
+        try:
+            info = await asyncio.to_thread(inspecionar_imagem, arq)
+        except Exception:
+            info = {"razao": 1.0, "bordas": 0.0, "contraste": 0.0, "detalhes": "Leitura direta de arquivo", "obs": ["Monitoramento em curso"]}
+        analise = analise_visual_fallback(info, erro_ciclo)
     _registrar_ocorrencia(arq, STATE["indice"], len(imagens), analise)
 
 
