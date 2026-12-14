@@ -1544,7 +1544,7 @@ async def seguranca_bloqueio(req: Request):
 
 @app.get("/", response_class=HTMLResponse)
 async def home():
-    return """<!DOCTYPE html>
+    return r"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
